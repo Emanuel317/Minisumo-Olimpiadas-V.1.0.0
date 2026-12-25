@@ -2,17 +2,17 @@
 #include <Adafruit_VL53L0X.h>
 
 #define PWMA 1
-#define AIN1 3
-#define AIN2 5
+#define AIN1 5
+#define AIN2 3
 #define PWMB 12
 #define BIN1 11
 #define BIN2 9
 #define STBY 7
 
-#define QTR1 6 //Adelnate Derecha
-#define QTR2 10 //Adelnate izquierda
-#define QTR3 13 //Atras Derecha
-#define QTR4 2 //Atras Izquierda
+#define QTR1 6
+#define QTR2 10
+#define QTR3 13
+#define QTR4 2
 
 #define FRENTE 38
 #define DERECHA 21
@@ -23,11 +23,22 @@
 
 #define PULSADOR 15
 
-#define Rival 500
+#define Rival 300
+
+#define Umbral 3800
 
 int ADerecha, AIzquierda, TDerecha, TIzquierda;
 
-void ATACAR(){
+void PARAR () {
+  analogWrite(PWMA, 255);
+  digitalWrite(AIN1, HIGH);
+  digitalWrite(AIN2, HIGH);
+
+  analogWrite(PWMB, 255);
+  digitalWrite(BIN1, HIGH);
+  digitalWrite(BIN2, HIGH);
+}
+void RETROCEDER (){
 
   analogWrite(PWMA, 255);
   digitalWrite(AIN1, HIGH);
@@ -38,7 +49,7 @@ void ATACAR(){
   digitalWrite(BIN2, LOW);
 }
 
-void RETROCEDER (){
+void ATACAR (){
 
   analogWrite(PWMA, 255);
   digitalWrite(AIN1, LOW);
@@ -106,34 +117,40 @@ void IniciarVLX(){
   digitalWrite(FRENTE, HIGH);
   delay(10);
   if (!sensorFrente.begin(0x30)) Serial.println("Error: sensor FRENTE");
+  sensorFrente.startRangeContinuous();
 
   digitalWrite(DERECHA, HIGH);
   delay(10);
   if (!sensorDerecha.begin(0x31)) Serial.println("Error: sensor DERECHA");
+  sensorDerecha.startRangeContinuous();
 
   digitalWrite(IZQUIERDA, HIGH);
   delay(10);
   if (!sensorIzquierda.begin(0x32)) Serial.println("Error: sensor IZQUIERDA");
+  sensorIzquierda.startRangeContinuous();
 
   digitalWrite(ATRAS, HIGH);
   delay(10);
   if (!sensorAtras.begin(0x33)) Serial.println("Error: sensor ATRAS");
+  sensorAtras.startRangeContinuous();
 }
-int leerSensor(Adafruit_VL53L0X &sensor) {
-  VL53L0X_RangingMeasurementData_t medida;
-  sensor.rangingTest(&medida, false);  
 
-  if (medida.RangeStatus != 4) {       
-    return medida.RangeMilliMeter;
+int leerSensor(Adafruit_VL53L0X &sensor) {
+  if (sensor.isRangeComplete()) {
+    uint16_t d = sensor.readRange();
+    uint8_t estado = sensor.readRangeStatus();
+    if (estado == 4) return -1;
+    return d;
   }
-  return -1; 
+  return -2;
 }
 
 void LeerVLX() {
-  dFrente    = leerSensor(sensorFrente);
-  dDerecha   = leerSensor(sensorDerecha);
-  dIzquierda = leerSensor(sensorIzquierda);
-  dAtras     = leerSensor(sensorAtras);
+  int v;
+  v = leerSensor(sensorFrente);    if (v != -2) dFrente    = v;
+  v = leerSensor(sensorDerecha);   if (v != -2) dDerecha   = v;
+  v = leerSensor(sensorIzquierda); if (v != -2) dIzquierda = v;
+  v = leerSensor(sensorAtras);     if (v != -2) dAtras     = v;
 }
 
 void MostrarVLX(){
@@ -154,18 +171,56 @@ bool hayRival(int distancia) {
 void AccionInicial() {
   if (hayRival(dFrente)) {
     ATACAR();
+    Serial.print("Atacar");
   }
   else if (hayRival(dDerecha)) {
     GDERECHA();
+    Serial.print("Derecha");
   }
   else if (hayRival(dIzquierda)) {
     GIZQUIERDA();
+    Serial.print("Izquierda");
   }
   else if (hayRival(dAtras)) {
-    GDERECHA(); 
+    RETROCEDER(); 
+    Serial.print("Retroceder");
   }
   else {
     ATACAR();
+    Serial.print("Nada");
+  }
+}
+
+bool hayLinea() {
+  LeerQTR();
+  return (ADerecha < Umbral || AIzquierda < Umbral ||
+          TDerecha < Umbral || TIzquierda < Umbral);
+}
+
+void EvitarLinea() {
+  bool fd = ADerecha   < Umbral;
+  bool fi = AIzquierda < Umbral;
+  bool td = TDerecha   < Umbral;
+  bool ti = TIzquierda < Umbral;
+
+  if (fd && fi) {
+    PARAR();      delay(20);
+    RETROCEDER(); delay(150);
+    GDERECHA();   delay(150);
+  }
+  else if (fd) {
+    PARAR();       delay(20);
+    RETROCEDER();  delay(100);
+    GIZQUIERDA();  delay(120);
+  }
+  else if (fi) {
+    PARAR();      delay(20);
+    RETROCEDER(); delay(100);
+    GDERECHA();   delay(120);
+  }
+  else if (td || ti) {
+    PARAR();  delay(20);
+    ATACAR(); delay(150);
   }
 }
 
@@ -196,28 +251,29 @@ void setup() {
   analogReadResolution (12);
 
   Wire.begin(Pin_SDA, Pin_SCL);
-  IniciarVLX();
-  LeerQTR();
-  LeerVLX();
-  MostrarQTR();
-  MostrarVLX();
+  Wire.setClock(400000);
+
 
   Serial.println("Esperando boton...");
   while (digitalRead(PULSADOR) == HIGH);
   unsigned long inicio = millis();
-  delay(50);
+  delay(20);
 
-  // 5 segundos leyendo sensores, motores quietos
   while (millis() - inicio < 5000) {
-    LeerVLX();
-    LeerQTR();
-    MostrarVLX();
-    MostrarQTR();
+
   }
   Serial.println("Iniciando!");
-  AccionInicial(); 
+  AccionInicial();
+  delay(33);
+ PARAR();
+  delay(10);
 }
 
 void loop() {
-
+ if (hayLinea()){
+  EvitarLinea();
+  return;
+ }
+ LeerVLX();
+ AccionInicial();
 }
